@@ -11,6 +11,8 @@ Fill in every `raise NotImplementedError`. Add helper methods freely.
 
 import re
 
+from collections import deque
+
 
 class CycleError(Exception):
     """Raised when a formula would create a circular reference."""
@@ -18,36 +20,28 @@ class CycleError(Exception):
 
 class Spreadsheet:
     def __init__(self):
-        # Raw contents exactly as the user typed them: 5, 2.5, or "=A1+B1"
-        self.raw = {}
-        # Current computed value of every cell
-        self.values = {}
-        # M3: cell -> set of cells it READS FROM   (C1 -> {A1, B1})
-        self.dependencies = {}
-        # M3: cell -> set of cells that READ IT     (A1 -> {C1})
-        self.dependents = {}
+        self.raw = {}           # what the user typed
+        self.values = {}        # computed results
+        self.dependencies = {}  # cell -> cells it reads from
+        self.dependents = {}    # cell -> cells that read it
 
-    # ------------------------------------------------------------------
-    # Public API
-    # ------------------------------------------------------------------
     @staticmethod
     def is_formula(content):
         return isinstance(content, str) and content.startswith("=")
 
     def set(self, cell, content):
-        self.raw[cell] = content
-        if self.is_formula(content):
-            self.values[cell] = self.evaluate(content)
-        else:
-            self.values[cell] = content
-
+        refs = self.references(content) if self.is_formula(content) else set()
+        if refs and self.would_create_cycle(cell, refs):          # M5: check first
+            raise CycleError(f"{cell} would create a circular reference")
+        self._set_dependencies(cell, refs)                        # M3: rewire
+        self.raw[cell] = content                                  # M1/M2: store
+        self.values[cell] = self.evaluate(content) if self.is_formula(content) else content
+        self.recalculate_from(cell)                               # M4: propagate
 
     def get(self, cell):
         return self.values.get(cell, 0)
 
-    # ------------------------------------------------------------------
-    # M2: formulas
-    # ------------------------------------------------------------------
+    # ---------- M2: parsing ----------
     @staticmethod
     def references(formula):
         return set(re.findall(r"[A-Z]+[0-9]+", formula))
@@ -57,7 +51,7 @@ class Spreadsheet:
         return re.findall(r"\d+\.\d+|\d+|[A-Z]+[0-9]+|[-+*/()]", text)
 
     def evaluate(self, formula):
-        self._tokens = self.tokenise(formula[1:])   # drop the leading '='
+        self._tokens = self.tokenise(formula[1:])
         self._pos = 0
         result = self._expr()
         if self._pos != len(self._tokens):
@@ -98,38 +92,54 @@ class Spreadsheet:
                 raise ValueError("Missing closing bracket")
             return value
         if token[0].isalpha():
-            return self.get(token)              # a cell reference
+            return self.get(token)
         if token[0].isdigit():
             return float(token) if "." in token else int(token)
         raise ValueError(f"Unexpected token {token!r}")
 
+    # ---------- M3: graph ----------
+    def _set_dependencies(self, cell, refs):
+        for old in self.dependencies.get(cell, set()):
+            self.dependents[old].discard(cell)
+        self.dependencies[cell] = refs
+        for ref in refs:
+            self.dependents.setdefault(ref, set()).add(cell)
 
-
-    # ------------------------------------------------------------------
-    # M4: recalculation
-    # ------------------------------------------------------------------
+    # ---------- M4: recalculation ----------
     def recalculate_from(self, cell):
-        """Recompute every cell downstream of `cell`, each exactly once,
-        in topological order (a cell only after everything it reads from).
+        downstream = set()
+        queue = deque([cell])
+        while queue:
+            current = queue.popleft()
+            for dep in self.dependents.get(current, set()):
+                if dep not in downstream:
+                    downstream.add(dep)
+                    queue.append(dep)
+        in_degree = {c: len(self.dependencies[c] & downstream) for c in downstream}
+        ready = deque(c for c in downstream if in_degree[c] == 0)
+        while ready:
+            current = ready.popleft()
+            self.values[current] = self.evaluate(self.raw[current])
+            for dep in self.dependents.get(current, set()):
+                if dep in downstream:
+                    in_degree[dep] -= 1
+                    if in_degree[dep] == 0:
+                        ready.append(dep)
 
-        Hint: first collect all downstream cells by walking `dependents`
-        (BFS/DFS). Then order them with Kahn's algorithm, counting only
-        edges inside that downstream set.
-        """
-        raise NotImplementedError
-
-    # ------------------------------------------------------------------
-    # M5: cycle detection
-    # ------------------------------------------------------------------
+    # ---------- M5: cycles ----------
     def would_create_cycle(self, cell, new_refs):
-        """Return True if giving `cell` the dependencies `new_refs` would
-        create a cycle.
+        stack = list(new_refs)
+        seen = set()
+        while stack:
+            current = stack.pop()
+            if current == cell:
+                return True
+            if current in seen:
+                continue
+            seen.add(current)
+            stack.extend(self.dependencies.get(current, set()))
+        return False
 
-        Hint: a cycle exists if, starting from any cell in new_refs and
-        following `dependencies`, you can reach `cell` again. Self-reference
-        (A1 = A1 + 1) is the simplest case.
-        """
-        raise NotImplementedError
 
 
 if __name__ == "__main__":
