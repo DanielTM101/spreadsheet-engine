@@ -30,9 +30,17 @@ class Spreadsheet:
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+    @staticmethod
+    def is_formula(content):
+        return isinstance(content, str) and content.startswith("=")
+
     def set(self, cell, content):
         self.raw[cell] = content
-        self.values[cell] = content
+        if self.is_formula(content):
+            self.values[cell] = self.evaluate(content)
+        else:
+            self.values[cell] = content
+
 
     def get(self, cell):
         return self.values.get(cell, 0)
@@ -42,26 +50,60 @@ class Spreadsheet:
     # ------------------------------------------------------------------
     @staticmethod
     def references(formula):
-        """Return the set of cell names used in a formula.
+        return set(re.findall(r"[A-Z]+[0-9]+", formula))
 
-        Hint: a regular expression like r"[A-Z]+[0-9]+" finds A1, B12, AA3.
-        """
-        raise NotImplementedError
+    @staticmethod
+    def tokenise(text):
+        return re.findall(r"\d+\.\d+|\d+|[A-Z]+[0-9]+|[-+*/()]", text)
 
     def evaluate(self, formula):
-        """Compute a formula like "=(A1+B1)*2" using current cell values.
+        self._tokens = self.tokenise(formula[1:])   # drop the leading '='
+        self._pos = 0
+        result = self._expr()
+        if self._pos != len(self._tokens):
+            raise ValueError(f"Unexpected token {self._tokens[self._pos]!r}")
+        return result
 
-        Suggested path:
-          1. Tokenise: numbers, cell names, + - * / ( ).
-          2. Start simple: support only + between cells and numbers.
-          3. Then add * / and brackets with a recursive-descent parser:
-               expr   := term (('+'|'-') term)*
-               term   := factor (('*'|'/') factor)*
-               factor := NUMBER | CELL | '(' expr ')'
-        Do NOT use Python's eval() - interviewers will ask why (security,
-        and it skips the parsing problem they want to see you solve).
-        """
-        raise NotImplementedError
+    def _peek(self):
+        return self._tokens[self._pos] if self._pos < len(self._tokens) else None
+
+    def _next(self):
+        if self._pos >= len(self._tokens):
+            raise ValueError("Formula ended unexpectedly")
+        token = self._tokens[self._pos]
+        self._pos += 1
+        return token
+
+    def _expr(self):
+        value = self._term()
+        while self._peek() in ("+", "-"):
+            op = self._next()
+            right = self._term()
+            value = value + right if op == "+" else value - right
+        return value
+
+    def _term(self):
+        value = self._factor()
+        while self._peek() in ("*", "/"):
+            op = self._next()
+            right = self._factor()
+            value = value * right if op == "*" else value / right
+        return value
+
+    def _factor(self):
+        token = self._next()
+        if token == "(":
+            value = self._expr()
+            if self._next() != ")":
+                raise ValueError("Missing closing bracket")
+            return value
+        if token[0].isalpha():
+            return self.get(token)              # a cell reference
+        if token[0].isdigit():
+            return float(token) if "." in token else int(token)
+        raise ValueError(f"Unexpected token {token!r}")
+
+
 
     # ------------------------------------------------------------------
     # M4: recalculation
