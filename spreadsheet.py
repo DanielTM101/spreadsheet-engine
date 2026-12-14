@@ -31,20 +31,11 @@ class Spreadsheet:
     # Public API
     # ------------------------------------------------------------------
     def set(self, cell, content):
-        """Store a number or a formula string starting with '=' in `cell`.
-
-        M1: just store numbers.
-        M2: if content is a formula, evaluate it.
-        M3: record which cells the formula depends on (and forget old ones).
-        M4: after changing a cell, recalculate everything downstream of it.
-        M5: before accepting a formula, reject it if it creates a cycle,
-            leaving the sheet exactly as it was.
-        """
-        raise NotImplementedError
+        self.raw[cell] = content
+        self.values[cell] = content
 
     def get(self, cell):
-        """Return the computed value of `cell`. Empty cells count as 0."""
-        raise NotImplementedError
+        return self.values.get(cell, 0)
 
     # ------------------------------------------------------------------
     # M2: formulas
