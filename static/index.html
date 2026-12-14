@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spreadsheet engine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #E9EDF1;
+    --surface: #FFFFFF;
+    --ink: #18212B;
+    --muted: #5D6B7A;
+    --line: #D3DAE2;
+    --head: #F3F5F8;
+    --blue: #1F5FD1;
+    --blue-tint: rgba(31, 95, 209, 0.10);
+    --amber: #B87C00;
+    --amber-tint: rgba(201, 138, 0, 0.16);
+    --flash: #CFE0FF;
+    --error: #B3261E;
+    --font: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 15px/1.5 var(--font);
+  }
+
+  .page {
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 28px 24px 40px;
+  }
+
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+  }
+
+  h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .intro {
+    margin: 2px 0 0;
+    color: var(--muted);
+    max-width: 62ch;
+  }
+
+  .actions { display: flex; gap: 8px; }
+
+  button {
+    font: 500 14px var(--font);
+    color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  button:hover { border-color: #AEB8C4; }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); }
+  button.primary:hover { background: #2A3644; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+  /* Formula bar */
+  .bar {
+    display: flex;
+    align-items: stretch;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px 8px 0 0;
+    border-bottom: none;
+  }
+  .namebox {
+    width: 72px;
+    padding: 9px 12px;
+    font-weight: 600;
+    border-right: 1px solid var(--line);
+    font-variant-numeric: tabular-nums;
+  }
+  .fx {
+    padding: 9px 10px 9px 12px;
+    color: var(--muted);
+    font-style: italic;
+    border-right: 1px solid var(--line);
+  }
+  #formula {
+    flex: 1;
+    border: none;
+    padding: 9px 12px;
+    font: 15px var(--font);
+    color: var(--ink);
+    background: transparent;
+    min-width: 0;
+  }
+  #formula:focus-visible { outline: none; box-shadow: inset 0 -2px 0 var(--blue); }
+
+  .message {
+    min-height: 26px;
+    padding: 4px 2px 0;
+    font-size: 14px;
+    color: var(--muted);
+  }
+  .message.error { color: var(--error); }
+
+  /* Layout */
+  .workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 290px;
+    gap: 20px;
+    align-items: start;
+  }
+
+  .workspace > section { min-width: 0; }
+
+  .sheet-wrap {
+    overflow: auto;
+    max-height: 70vh;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 0 0 8px 8px;
+  }
+
+  table {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-variant-numeric: tabular-nums;
+    width: 100%;
+  }
+
+  th {
+    position: sticky;
+    background: var(--head);
+    color: var(--muted);
+    font-weight: 500;
+    font-size: 13px;
+    border-right: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    z-index: 1;
+    user-select: none;
+  }
+  thead th { top: 0; height: 28px; min-width: 82px; }
+  tbody th { left: 0; width: 44px; min-width: 44px; text-align: center; }
+  thead th:first-child { left: 0; z-index: 2; min-width: 44px; }
+  th.active { color: var(--ink); background: #E4E9EF; }
+
+  td {
+    height: 32px;
+    padding: 0 10px;
+    text-align: right;
+    border-right: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    white-space: nowrap;
+    cursor: cell;
+    position: relative;
+    transition: background-color 0.5s ease;
+  }
+  td.formula::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 0;
+    border-style: solid;
+    border-width: 6px 6px 0 0;
+    border-color: #9DB3D9 transparent transparent transparent;
+  }
+  td.reads { background: var(--blue-tint); box-shadow: inset 0 0 0 1px var(--blue); }
+  td.usedby { background: var(--amber-tint); box-shadow: inset 0 0 0 1px var(--amber); }
+  td.selected { box-shadow: inset 0 0 0 2px var(--blue); }
+  td.flash { background: var(--flash); transition: none; }
+
+  td input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    border: none;
+    padding: 0 10px;
+    font: 15px var(--font);
+    text-align: left;
+    box-shadow: inset 0 0 0 2px var(--blue);
+    background: #fff;
+  }
+  td input:focus-visible { outline: none; }
+
+  /* Side panel */
+  aside {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 18px 18px 8px;
+  }
+  aside h2 {
+    margin: 0 0 12px;
+    font-size: 17px;
+    font-weight: 600;
+  }
+  dl { margin: 0; }
+  dt { font-size: 13px; color: var(--muted); margin-top: 12px; }
+  dd { margin: 2px 0 0; word-break: break-word; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .chip {
+    font: 500 13px var(--font);
+    padding: 2px 8px;
+    border-radius: 4px;
+    border: 1px solid;
+    background: none;
+    cursor: pointer;
+  }
+  .chip.reads { color: var(--blue); border-color: var(--blue); background: var(--blue-tint); }
+  .chip.usedby { color: #7A5300; border-color: var(--amber); background: var(--amber-tint); }
+  .none { color: var(--muted); }
+
+  .order {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+  .order h3 { margin: 0 0 6px; font-size: 15px; font-weight: 600; }
+  .order ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  .order li { font-weight: 500; }
+  .order li + li::before { content: "›"; color: var(--muted); margin-right: 4px; }
+  .order p { margin: 0; color: var(--muted); font-size: 14px; }
+
+  .legend {
+    margin-top: 14px;
+    font-size: 13px;
+    color: var(--muted);
+    display: grid;
+    gap: 4px;
+  }
+  .swatch {
+    display: inline-block;
+    width: 12px; height: 12px;
+    border-radius: 2px;
+    vertical-align: -1px;
+    margin-right: 6px;
+    border: 1px solid;
+  }
+  .swatch.reads { background: var(--blue-tint); border-color: var(--blue); }
+  .swatch.usedby { background: var(--amber-tint); border-color: var(--amber); }
+
+  .help {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .help p { margin: 0 0 8px; }
+  kbd {
+    font: 12px var(--font);
+    padding: 0 5px;
+    border: 1px solid var(--line);
+    border-bottom-width: 2px;
+    border-radius: 4px;
+    background: var(--head);
+    color: var(--ink);
+  }
+
+  @media (max-width: 860px) {
+    .workspace { grid-template-columns: minmax(0, 1fr); }
+    thead th { min-width: 76px; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    td { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div>
+      <h1>Spreadsheet engine</h1>
+      <p class="intro">Change a value and every cell that depends on it recalculates, each once and in dependency order. Select a cell to see what it reads from and what uses it.</p>
+    </div>
+    <div class="actions">
+      <button id="example" class="primary" type="button">Load example</button>
+      <button id="clear" type="button">Clear sheet</button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <section aria-label="Spreadsheet">
+      <div class="bar">
+        <div class="namebox" id="namebox" aria-live="polite">A1</div>
+        <div class="fx" aria-hidden="true">fx</div>
+        <input id="formula" type="text" autocomplete="off" spellcheck="false"
+               aria-label="Contents of the selected cell"
+               placeholder="Type a number, or a formula like =A1+B1">
+      </div>
+      <div class="sheet-wrap" id="sheetWrap">
+        <table id="grid" aria-label="Cells"></table>
+      </div>
+      <div class="message" id="message" role="status"></div>
+    </section>
+
+    <aside aria-label="Selected cell details">
+      <h2 id="panelTitle">A1</h2>
+      <dl>
+        <dt>Contains</dt>
+        <dd id="panelRaw" class="none">Empty</dd>
+        <dt>Value</dt>
+        <dd id="panelValue" class="none">0</dd>
+        <dt>Reads from</dt>
+        <dd><div class="chips" id="panelReads"></div></dd>
+        <dt>Used by</dt>
+        <dd><div class="chips" id="panelUsedBy"></div></dd>
+      </dl>
+
+      <div class="order">
+        <h3>Last recalculation</h3>
+        <ol id="order"></ol>
+        <p id="orderEmpty">Edit a cell to see the order its dependants were updated in.</p>
+      </div>
+
+      <div class="legend">
+        <div><span class="swatch reads"></span>Cells the selected cell reads from</div>
+        <div><span class="swatch usedby"></span>Cells that use the selected cell</div>
+      </div>
+
+      <div class="help">
+        <p>Start typing to edit a cell. <kbd>Enter</kbd> saves and moves down, <kbd>Tab</kbd> moves right, <kbd>Esc</kbd> cancels.</p>
+        <p>Use the arrow keys to move, and <kbd>Delete</kbd> to clear a cell.</p>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script>
+const COLS = 10;
+const ROWS = 20;
+const LETTERS = Array.from({ length: COLS }, (_, i) => String.fromCharCode(65 + i));
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const state = { cells: {}, selected: "A1", editing: null, order: [] };
+
+const grid = document.getElementById("grid");
+const formula = document.getElementById("formula");
+const namebox = document.getElementById("namebox");
+const message = document.getElementById("message");
+
+// ---------- Building the grid ----------
+function buildGrid() {
+  const head = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  headRow.appendChild(document.createElement("th"));
+  for (const letter of LETTERS) {
+    const th = document.createElement("th");
+    th.textContent = letter;
+    th.dataset.col = letter;
+    headRow.appendChild(th);
+  }
+  head.appendChild(headRow);
+  grid.appendChild(head);
+
+  const body = document.createElement("tbody");
+  for (let r = 1; r <= ROWS; r++) {
+    const tr = document.createElement("tr");
+    const th = document.createElement("th");
+    th.textContent = r;
+    th.dataset.row = r;
+    tr.appendChild(th);
+    for (const letter of LETTERS) {
+      const td = document.createElement("td");
+      td.dataset.cell = letter + r;
+      tr.appendChild(td);
+    }
+    body.appendChild(tr);
+  }
+  grid.appendChild(body);
+}
+
+const cellEl = (name) => grid.querySelector(`td[data-cell="${name}"]`);
+const split = (name) => {
+  const m = name.match(/^([A-Z]+)(\d+)$/);
+  return { col: m[1], row: Number(m[2]) };
+};
+
+function formatValue(v) {
+  if (typeof v !== "number") return String(v);
+  if (Number.isInteger(v)) return v.toLocaleString("en-GB");
+  return v.toLocaleString("en-GB", { maximumFractionDigits: 6 });
+}
+
+// ---------- Rendering ----------
+function render() {
+  const sel = state.cells[state.selected];
+  const reads = new Set(sel ? sel.reads : []);
+  const usedBy = new Set(sel ? sel.usedBy : []);
+
+  for (const td of grid.querySelectorAll("td")) {
+    const name = td.dataset.cell;
+    if (state.editing === name) continue;
+    const cell = state.cells[name];
+    td.textContent = cell ? formatValue(cell.value) : "";
+    td.classList.toggle("formula", !!cell && cell.raw.startsWith("="));
+    td.classList.toggle("reads", reads.has(name));
+    td.classList.toggle("usedby", usedBy.has(name));
+    td.classList.toggle("selected", name === state.selected);
+    td.title = cell && cell.raw.startsWith("=") ? cell.raw : "";
+  }
+
+  const { col, row } = split(state.selected);
+  for (const th of grid.querySelectorAll("th[data-col]")) th.classList.toggle("active", th.dataset.col === col);
+  for (const th of grid.querySelectorAll("th[data-row]")) th.classList.toggle("active", Number(th.dataset.row) === row);
+
+  namebox.textContent = state.selected;
+  if (document.activeElement !== formula) formula.value = sel ? sel.raw : "";
+  renderPanel(sel, reads, usedBy);
+}
+
+function chips(container, names, kind) {
+  container.innerHTML = "";
+  if (!names.length) {
+    const span = document.createElement("span");
+    span.className = "none";
+    span.textContent = "None";
+    container.appendChild(span);
+    return;
+  }
+  for (const name of names) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `chip ${kind}`;
+    b.textContent = name;
+    b.addEventListener("click", () => select(name, true));
+    container.appendChild(b);
+  }
+}
+
+function renderPanel(sel, reads, usedBy) {
+  document.getElementById("panelTitle").textContent = state.selected;
+  const raw = document.getElementById("panelRaw");
+  const value = document.getElementById("panelValue");
+  raw.textContent = sel ? sel.raw : "Empty";
+  raw.className = sel ? "" : "none";
+  value.textContent = sel ? formatValue(sel.value) : "0";
+  value.className = sel ? "" : "none";
+  chips(document.getElementById("panelReads"), [...reads], "reads");
+  chips(document.getElementById("panelUsedBy"), [...usedBy], "usedby");
+
+  const ol = document.getElementById("order");
+  ol.innerHTML = "";
+  for (const name of state.order) {
+    const li = document.createElement("li");
+    li.textContent = name;
+    ol.appendChild(li);
+  }
+  document.getElementById("orderEmpty").hidden = state.order.length > 0;
+}
+
+function flash(order) {
+  order.forEach((name, i) => {
+    const td = cellEl(name);
+    if (!td) return;
+    const delay = reduceMotion ? 0 : i * 140;
+    setTimeout(() => {
+      td.classList.add("flash");
+      requestAnimationFrame(() => setTimeout(() => td.classList.remove("flash"), reduceMotion ? 0 : 260));
+    }, delay);
+  });
+}
+
+function say(text, isError = false) {
+  message.textContent = text;
+  message.classList.toggle("error", isError);
+}
+
+// ---------- Talking to the API ----------
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || "Something went wrong talking to the engine.");
+  return data;
+}
+
+async function commit(name, content) {
+  try {
+    const data = await api("PUT", `/api/cells/${name}`, { content });
+    state.cells = data.cells;
+    state.order = data.recalculated || [];
+    const n = Math.max(state.order.length - 1, 0);
+    say(state.order.length
+      ? `Saved ${name}. ${n === 0 ? "No other cells depend on it." : `Recalculated ${n} dependent cell${n === 1 ? "" : "s"}.`}`
+      : "");
+    render();
+    flash(state.order);
+    return true;
+  } catch (err) {
+    say(err.message, true);
+    render();
+    return false;
+  }
+}
+
+// ---------- Selection and editing ----------
+function select(name, focusGrid = false) {
+  state.selected = name;
+  render();
+  const td = cellEl(name);
+  if (td) td.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (focusGrid) grid.focus();
+}
+
+function move(dc, dr) {
+  const { col, row } = split(state.selected);
+  const c = Math.min(Math.max(LETTERS.indexOf(col) + dc, 0), COLS - 1);
+  const r = Math.min(Math.max(row + dr, 1), ROWS);
+  select(LETTERS[c] + r);
+}
+
+function startEdit(initial) {
+  const name = state.selected;
+  const td = cellEl(name);
+  const cell = state.cells[name];
+  state.editing = name;
+  td.textContent = "";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.spellcheck = false;
+  input.setAttribute("aria-label", `Edit ${name}`);
+  input.value = initial !== undefined ? initial : (cell ? cell.raw : "");
+  td.appendChild(input);
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  input.addEventListener("input", () => { formula.value = input.value; });
+
+  let done = false;
+  const finish = async (save, dc, dr) => {
+    if (done) return;
+    done = true;
+    state.editing = null;
+    const value = input.value;
+    input.remove();
+    if (save) {
+      const ok = await commit(name, value);
+      if (ok) move(dc, dr);
+    } else {
+      render();
+    }
+    grid.focus();
+  };
+
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation(); // keep editor keys from reaching the grid's handler
+    if (e.key === "Enter") { e.preventDefault(); finish(true, 0, 1); }
+    else if (e.key === "Tab") { e.preventDefault(); finish(true, e.shiftKey ? -1 : 1, 0); }
+    else if (e.key === "Escape") { e.preventDefault(); finish(false); }
+  });
+  input.addEventListener("blur", () => finish(true, 0, 0));
+}
+
+grid.tabIndex = 0;
+grid.addEventListener("mousedown", (e) => {
+  const td = e.target.closest("td");
+  if (!td || state.editing) return;
+  e.preventDefault();
+  select(td.dataset.cell, true);
+});
+grid.addEventListener("dblclick", (e) => {
+  if (e.target.closest("td") && !state.editing) startEdit();
+});
+
+grid.addEventListener("keydown", (e) => {
+  if (state.editing) return;
+  const moves = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+  if (moves[e.key]) { e.preventDefault(); move(...moves[e.key]); return; }
+  if (e.key === "Tab") { e.preventDefault(); move(e.shiftKey ? -1 : 1, 0); return; }
+  if (e.key === "Enter" || e.key === "F2") { e.preventDefault(); startEdit(); return; }
+  if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); commit(state.selected, ""); return; }
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); startEdit(e.key); }
+});
+
+formula.addEventListener("keydown", async (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    const ok = await commit(state.selected, formula.value);
+    if (ok) { formula.blur(); grid.focus(); }
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    formula.blur();
+    render();
+    grid.focus();
+  }
+});
+
+document.getElementById("example").addEventListener("click", async () => {
+  try {
+    const data = await api("POST", "/api/example");
+    state.cells = data.cells;
+    state.order = [];
+    say("Example loaded. Try changing A1 or A3.");
+    select("A1", true);
+  } catch (err) { say(err.message, true); }
+});
+
+document.getElementById("clear").addEventListener("click", async () => {
+  try {
+    const data = await api("POST", "/api/reset");
+    state.cells = data.cells;
+    state.order = [];
+    say("Sheet cleared.");
+    select("A1", true);
+  } catch (err) { say(err.message, true); }
+});
+
+// ---------- Start ----------
+buildGrid();
+api("GET", "/api/sheet")
+  .then((data) => { state.cells = data.cells; render(); grid.focus(); })
+  .catch(() => say("Can't reach the engine. Is the server running? Start it with: uvicorn app:app --reload", true));
+</script>
+</body>
+</html>
